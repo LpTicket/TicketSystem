@@ -4,6 +4,12 @@
 Fuente: revisión de código, pruebas automatizadas, builds de producción, estados de Railway/GitHub y confirmaciones visibles de App Store Connect y Google Play Console.
 Estado de servicios externos y producción: `NO COMPROBADO` salvo prueba explícita.
 
+## Aviso al organizador por ventas en puerta con Tap to Pay — 2026-12-08
+
+- `IMPLEMENTADO Y COMPROBADO` localmente. Tras confirmar el cobro y emitir las entradas, el backend incluye al organizador del evento en la copia habitual del comprobante, incluso si el comprador no dejó correo. Usa los controles existentes de notificaciones y el mismo flujo si Stripe confirma antes que el iPhone.
+- Validación local en una copia temporal: compilación del backend y 142 pruebas de órdenes, recuperación de Tap to Pay y correo aprobadas.
+- Pendiente desplegar el backend en Railway y comprobar la recepción con una venta de prueba en un iPhone.
+
 ## Android: áreas seguras y publicación 1.0.11 — 2026-10-02
 
 - La app Android añade espacio para la barra de estado y la navegación nativa mediante `react-native-safe-area-context`; iOS conserva su disposición anterior.

@@ -50,6 +50,16 @@ describe('Notification delivery controls', () => {
     expect(sendMail.mock.calls[0][0]).toMatchObject({ to: 'buyer@example.com', bcc: [key === 'ticket_copy_admin' ? 'owner@example.com' : 'admin@example.com'] });
   });
 
+  it.each([true, false])('sends the organizer-only copy when its notification is enabled: %s', async (enabled) => {
+    const { mail, sendMail } = fixture(enabled ? [] : ['ticket_copy_organizer']);
+    await mail.sendTicketEmail('archive@example.com', 'Ana', 'Gala', [], { organizerEmail: 'owner@example.com' }, {
+      includeOperationalCopies: false,
+      includeOrganizerCopy: true,
+    });
+    expect(sendMail.mock.calls[0][0].to).toBe('archive@example.com');
+    expect(sendMail.mock.calls[0][0].bcc).toEqual(enabled ? ['owner@example.com'] : undefined);
+  });
+
   it('does not send login email when both alerts are off', async () => {
     const { mail, sendMail } = fixture(['login_client', 'login_admin']);
     await mail.sendLoginNotifications({ email: 'buyer@example.com' }, 'Email');

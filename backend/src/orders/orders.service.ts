@@ -825,7 +825,6 @@ export class OrdersService {
       paymentIntentId,
       paymentIntent.metadata?.buyerEmail || undefined,
       paymentIntent.metadata?.buyerName || undefined,
-      { allowFallbackEmail: false },
     );
     if (tickets.length !== order.ticketCount || !tickets.length) {
       throw new BadRequestException('Pago confirmado; entradas pendientes. Verifica esta misma compra sin volver a cobrar.');
@@ -850,7 +849,6 @@ export class OrdersService {
     stripePaymentIntent?: string,
     buyerEmail?: string,
     buyerName?: string,
-    options?: { allowFallbackEmail?: boolean },
   ) {
     // Stripe can confirm the same payment through the device, webhook and
     // recovery job. Locking the order serializes those paths and guarantees one
@@ -932,6 +930,7 @@ export class OrdersService {
     const order = fulfillment.order;
     const createdTickets = fulfillment.tickets;
     if (!order || !fulfillment.created) return createdTickets;
+    const isTapToPay = order.salesChannel === DOOR_SALE_TAP_TO_PAY_CHANNEL;
 
     const afterPayment = async () => {
       await this.invalidateUserPurchasesCache(order.userId);
@@ -974,11 +973,10 @@ export class OrdersService {
             ]);
           }
           const buyerRecipient = buyerEmail?.trim();
-          const operationalRecipient = String(
-            this.configService.get('TICKET_ARCHIVE_EMAIL') || 'info@lpticket.com',
-          ).trim();
+          const operationalRecipient = String(this.configService.get('TICKET_ARCHIVE_EMAIL') || '').trim()
+            || 'info@lpticket.com';
           const emailRecipient = buyerRecipient
-            || (options?.allowFallbackEmail === false ? operationalRecipient : fullOrder.user.email);
+            || (isTapToPay ? operationalRecipient : fullOrder.user.email);
           if (emailRecipient) {
             const delivery = await this.claimTicketEmailDelivery(fullOrder.id, emailRecipient, 'payment');
             if (delivery.claimed) {
@@ -1000,7 +998,10 @@ export class OrdersService {
                     total: Number(fullOrder.total || 0),
                     organizerEmail: fullOrder.event.organizer?.email || null,
                   },
-                  { includeOperationalCopies: Boolean(buyerRecipient) },
+                  {
+                    includeOperationalCopies: Boolean(buyerRecipient),
+                    ...(isTapToPay && !buyerRecipient ? { includeOrganizerCopy: true } : {}),
+                  },
                 );
                 await this.completeTicketEmailDelivery(fullOrder.id, delivery.attemptId, 'sent');
               } catch (error: any) {
@@ -1019,7 +1020,7 @@ export class OrdersService {
         console.error('Error in post-payment email:', err);
       }
     };
-    if (order.salesChannel === DOOR_SALE_TAP_TO_PAY_CHANNEL) {
+    if (isTapToPay) {
       void afterPayment().catch(() => console.error('Tap to Pay post-payment tasks failed'));
     } else {
       await afterPayment();

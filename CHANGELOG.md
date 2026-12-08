@@ -1,5 +1,11 @@
 # LPTicket - Historial de Cambios
 
+## 2026-12-08 - Comprobante de Tap to Pay para el organizador
+
+- Las ventas en puerta confirmadas incluyen la copia habitual del comprobante para el organizador, aun cuando el comprador no proporcione su correo. En ese caso, el destinatario principal es el buzón interno de LPTicket, incluso si Stripe confirma la venta antes que el iPhone.
+- Se conserva el control de notificaciones del organizador y se envía una sola copia por la confirmación de la venta. Pendientes el despliegue del backend y la comprobación de entrega real.
+- Validación local: compilación del backend y 142 pruebas aprobadas.
+
 ## 2026-11-03 - Parches de dependencias y protecciones de seguridad
 
 - Preparados localmente parches de Next.js, Fastify/NestJS, correo, imágenes y dependencias transitivas; web y backend pasan a Node 22 LTS. Las auditorías de producción ya no detectan entradas críticas ni altas en web/backend; quedan cinco moderadas en backend.

@@ -1034,31 +1034,40 @@ describe('OrdersService critical ticket safeguards', () => {
       .rejects.toThrow('El enlace de la entrada no es válido o ya venció.');
   });
 
-  it('sends one operational ticket copy when Tap to Pay has no buyer email', async () => {
+  it.each(['iPhone', 'webhook'])('notifies the organizer once when %s confirms Tap to Pay without a buyer email first', async (firstConfirmation) => {
+    const issuedTickets: Ticket[] = [];
     const transactionTicketRepo = {
-      find: jest.fn().mockResolvedValue([]),
+      find: jest.fn(async () => issuedTickets),
       create: jest.fn((value) => value),
-      save: jest.fn(async (value) => ({ id: 'ticket-1', ...value })),
+      save: jest.fn(async (value: Ticket) => {
+        const ticket = { ...value, id: 'ticket-1' };
+        issuedTickets.push(ticket);
+        return ticket;
+      }),
+    };
+    const order = {
+      id: 'order-1',
+      userId: 'operator-1',
+      eventId: 'event-1',
+      status: OrderStatus.PENDING,
+      stripePaymentIntent: 'pi_1',
+      salesChannel: 'door_sale_tap_to_pay',
+      ticketCount: 1,
+      total: 23.1,
+      seatsData: JSON.stringify([{
+        seatId: '',
+        sectionId: null,
+        sectionName: 'Entrada en puerta',
+        rowLabel: 'GA',
+        seatNumber: 1,
+        price: 20,
+      }]),
     };
     const transactionOrderRepo = {
       createQueryBuilder: jest.fn(() => ({
         setLock: jest.fn().mockReturnThis(),
         where: jest.fn().mockReturnThis(),
-        getOne: jest.fn().mockResolvedValue({
-          id: 'order-1',
-          userId: 'user-1',
-          eventId: 'event-1',
-          status: OrderStatus.PENDING,
-          salesChannel: 'door_sale_tap_to_pay',
-          seatsData: JSON.stringify([{
-            seatId: '',
-            sectionId: null,
-            sectionName: 'Entrada en puerta',
-            rowLabel: 'GA',
-            seatNumber: 1,
-            price: 20,
-          }]),
-        }),
+        getOne: jest.fn().mockResolvedValue(order),
       })),
       update: jest.fn(),
     };
@@ -1073,12 +1082,10 @@ describe('OrdersService critical ticket safeguards', () => {
       })),
     };
     const fullOrder = {
-      id: 'order-1',
-      userId: 'user-1',
+      ...order,
       subtotal: 20,
       lpFee: 2.4,
       processingFee: 0.7,
-      total: 23.1,
       user: { firstName: 'Venta', email: 'account@example.com' },
       event: {
         id: 'event-1',
@@ -1092,19 +1099,30 @@ describe('OrdersService critical ticket safeguards', () => {
       get: jest.fn((key: string) => key === 'TICKET_ARCHIVE_EMAIL' ? 'info@lpticket.com' : undefined),
     };
     const { service, mailService } = buildService({ manager, orderRepo, configService });
+    const paymentIntent = {
+      id: 'pi_1',
+      status: 'succeeded',
+      amount: 2310,
+      currency: 'usd',
+      metadata: { orderId: order.id, eventId: order.eventId, source: order.salesChannel },
+    };
+    (service as any).stripe = { paymentIntents: { retrieve: jest.fn().mockResolvedValue(paymentIntent) } };
     // A slow SMTP response must not hold the confirmed gate admission open.
     mailService.sendTicketEmail.mockImplementation(() => new Promise<void>(() => {}));
 
-    await (service as any).finalizePaidOrder(
-      'order-1',
-      'pi_1',
-      undefined,
-      undefined,
-      { allowFallbackEmail: false },
+    const confirmOnPhone = () => service.completeDoorSaleTapToPay(
+      { id: order.userId, role: UserRole.ADMIN }, order.id, paymentIntent.id,
     );
+    const confirmByWebhook = () => service.handleStripeWebhook({
+      type: 'payment_intent.succeeded', data: { object: paymentIntent },
+    });
+    if (firstConfirmation === 'webhook') await confirmByWebhook();
+    await expect(confirmOnPhone()).resolves.toMatchObject({ success: true, ticketCount: 1 });
+    if (firstConfirmation === 'iPhone') await confirmByWebhook();
 
     await new Promise((resolve) => setImmediate(resolve));
     expect(mailService.sendTicketEmail).toHaveBeenCalledTimes(1);
+    expect(transactionTicketRepo.save).toHaveBeenCalledTimes(1);
     expect(transactionTicketRepo.create).toHaveBeenCalledWith(
       expect.objectContaining({ status: TicketStatus.USED }),
     );
@@ -1113,8 +1131,8 @@ describe('OrdersService critical ticket safeguards', () => {
       'Venta',
       'Evento',
       expect.any(Array),
-      expect.any(Object),
-      { includeOperationalCopies: false },
+      expect.objectContaining({ organizerEmail: 'organizer@example.com', total: 23.1 }),
+      { includeOperationalCopies: false, includeOrganizerCopy: true },
     );
   });
 

@@ -366,7 +366,7 @@ export class MailService {
       attendeeName?: string;
       courtesyNote?: string;
     },
-    deliveryOptions?: { includeOperationalCopies?: boolean },
+    deliveryOptions?: { includeOperationalCopies?: boolean; includeOrganizerCopy?: boolean },
   ) {
     await this.notifications.requireEnabled('ticket_email');
     const appUrl = this.getAppUrl();
@@ -616,21 +616,19 @@ export class MailService {
       </html>
     `;
 
-    const [adminCopy, organizerCopy] = deliveryOptions?.includeOperationalCopies === false
-      ? [false, false]
-      : await Promise.all([
-          this.notifications.isEnabled('ticket_copy_admin'),
-          this.notifications.isEnabled('ticket_copy_organizer'),
-        ]);
-    const bccRecipients = deliveryOptions?.includeOperationalCopies === false
-      ? []
-      : Array.from(new Set([
-          adminCopy ? this.configService.get('ADMIN_EMAIL') : null,
-          organizerCopy ? eventInfo?.organizerEmail : null,
-        ]
-          .filter((email): email is string => Boolean(email && email.trim()))
-          .map((email) => email.trim())))
-        .filter((email) => email.toLowerCase() !== String(to || '').trim().toLowerCase());
+    const includeOperationalCopies = deliveryOptions?.includeOperationalCopies !== false;
+    const includeOrganizerCopy = deliveryOptions?.includeOrganizerCopy ?? includeOperationalCopies;
+    const [adminCopy, organizerCopy] = await Promise.all([
+      includeOperationalCopies && this.notifications.isEnabled('ticket_copy_admin'),
+      includeOrganizerCopy && this.notifications.isEnabled('ticket_copy_organizer'),
+    ]);
+    const bccRecipients = Array.from(new Set([
+      adminCopy ? this.configService.get('ADMIN_EMAIL') : null,
+      organizerCopy ? eventInfo?.organizerEmail : null,
+    ]
+      .filter((email): email is string => Boolean(email && email.trim()))
+      .map((email) => email.trim())))
+      .filter((email) => email.toLowerCase() !== String(to || '').trim().toLowerCase());
 
     return this.transporter.sendMail({
       from: `"LPTicket" <${this.configService.get('SMTP_FROM')}>`,
