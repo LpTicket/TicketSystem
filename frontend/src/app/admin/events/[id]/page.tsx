@@ -202,6 +202,25 @@ export default function AdminEventFinancialDetailPage() {
     (order) => order.total > 0 && order.salesChannel !== 'complimentary' && order.salesChannel !== 'free_registration',
   );
   const paidTickets = ordersWithPayment.reduce((count, order) => count + order.expectedTickets, 0);
+  const onlineSales = { tickets: 0, subtotal: 0, total: 0 };
+  const doorSales = { tickets: 0, subtotal: 0, total: 0 };
+  const unknownSales = { tickets: 0, subtotal: 0, total: 0 };
+  for (const order of ordersWithPayment) {
+    let sales = unknownSales;
+    switch (order.salesChannel) {
+      case 'online':
+      case 'web':
+        sales = onlineSales;
+        break;
+      case 'door_sale':
+      case 'door_sale_tap_to_pay':
+        sales = doorSales;
+        break;
+    }
+    sales.tickets += order.expectedTickets;
+    sales.subtotal += order.subtotal;
+    sales.total += order.total;
+  }
   const paidBuyers = new Set(ordersWithPayment.flatMap((order) => order.buyer ? [order.buyer.id] : [])).size;
   const courtesyTickets = detail.orders.reduce(
     (count, order) => count + (order.salesChannel === 'complimentary' ? order.expectedTickets : 0),
@@ -248,8 +267,25 @@ export default function AdminEventFinancialDetailPage() {
   if (otherUnpaidTickets > 0) {
     ticketCards.splice(2, 0, { label: lang === 'es' ? 'Otras entradas sin cobro' : 'Other no-charge tickets', value: String(otherUnpaidTickets), note: lang === 'es' ? 'Registros gratuitos y otras órdenes sin pago' : 'Free registrations and other no-charge orders', icon: HiOutlineTicket, tone: 'sky' });
   }
+  const salesByChannel = [
+    { label: lang === 'es' ? 'Entradas vendidas en línea' : 'Tickets sold online', sales: onlineSales, tone: 'sky' },
+    { label: lang === 'es' ? 'Entradas vendidas en puerta' : 'Tickets sold at the door', sales: doorSales, tone: 'teal' },
+  ];
+  if (unknownSales.total > 0) {
+    salesByChannel.push({ label: lang === 'es' ? 'Entradas con canal sin identificar' : 'Tickets with an unidentified channel', sales: unknownSales, tone: 'amber' });
+  }
+  const channelCards = salesByChannel.map(({ label, sales, tone }) => ({
+    label,
+    value: String(sales.tickets),
+    note: lang === 'es'
+      ? `${money(sales.subtotal)} sin cargos · ${money(sales.total)} cobrados`
+      : `${money(sales.subtotal)} before fees · ${money(sales.total)} charged`,
+    icon: HiOutlineTicket,
+    tone,
+  }));
   const cardGroups = [
     { cards: financialCards, columns: 'xl:grid-cols-3' },
+    { cards: channelCards, columns: unknownSales.total > 0 ? 'xl:grid-cols-3' : '' },
     { cards: ticketCards, columns: otherUnpaidTickets > 0 ? 'xl:grid-cols-5' : 'xl:grid-cols-4' },
   ];
   const cardTones: Record<string, { surface: string; marker: string; label: string; value: string; note: string; icon: string }> = {
@@ -314,7 +350,7 @@ export default function AdminEventFinancialDetailPage() {
         </div>
         <div className="space-y-3 p-4">
           {cardGroups.map(({ cards, columns }) => (
-            <div key={columns} className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${columns}`}>
+            <div key={cards[0].label} className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${columns}`}>
               {cards.map((card) => {
                 const tone = cardTones[card.tone];
                 return (
