@@ -19,7 +19,7 @@ import { useLang } from '@/context/LanguageContext';
 type FinancialOrder = {
   id: string;
   paidAt: string;
-  buyer: { firstName?: string; lastName?: string; email?: string } | null;
+  buyer: { id: string; firstName?: string; lastName?: string; email?: string } | null;
   expectedTickets: number;
   issuedTickets: number;
   extraIssuedTickets: number;
@@ -49,8 +49,6 @@ type FinancialDetail = {
     organizer?: { firstName?: string; lastName?: string; email?: string } | null;
   };
   summary: {
-    paidOrders: number;
-    buyers: number;
     expectedTickets: number;
     issuedTickets: number;
     extraIssuedTickets: number;
@@ -200,6 +198,24 @@ export default function AdminEventFinancialDetailPage() {
   }
 
   const { summary } = detail;
+  const ordersWithPayment = detail.orders.filter(
+    (order) => order.total > 0 && order.salesChannel !== 'complimentary' && order.salesChannel !== 'free_registration',
+  );
+  const paidTickets = ordersWithPayment.reduce((count, order) => count + order.expectedTickets, 0);
+  const paidBuyers = new Set(ordersWithPayment.flatMap((order) => order.buyer ? [order.buyer.id] : [])).size;
+  const courtesyTickets = detail.orders.reduce(
+    (count, order) => count + (order.salesChannel === 'complimentary' ? order.expectedTickets : 0),
+    0,
+  );
+  const otherUnpaidTickets = summary.expectedTickets - paidTickets - courtesyTickets;
+  const channelLabels: Record<string, string> = {
+    online: lang === 'es' ? 'En línea' : 'Online',
+    web: lang === 'es' ? 'En línea' : 'Online',
+    door_sale: lang === 'es' ? 'En puerta' : 'At the door',
+    door_sale_tap_to_pay: lang === 'es' ? 'En puerta · Tap to Pay' : 'At the door · Tap to Pay',
+    complimentary: lang === 'es' ? 'Cortesía' : 'Complimentary',
+    free_registration: lang === 'es' ? 'Registro gratuito' : 'Free registration',
+  };
   const disputedOrders = detail.orders.filter((order) => (order.stripeDisputes || []).length > 0);
   const disputeStatus = (status: string) => ({
     needs_response: lang === 'es' ? 'Por responder' : 'Needs response',
@@ -212,19 +228,29 @@ export default function AdminEventFinancialDetailPage() {
   }[status] || (lang === 'es' ? 'En verificación' : 'Being verified'));
   const lpticketFees = Math.max(0, summary.grossCharged - summary.ticketRevenue);
   const estimatedStripeFees = summary.grossCharged > 0
-    ? +(summary.grossCharged * 0.029 + summary.paidOrders * 0.30).toFixed(2)
+    ? +(summary.grossCharged * 0.029 + ordersWithPayment.length * 0.30).toFixed(2)
     : 0;
   const lpticketProfit = +(lpticketFees - estimatedStripeFees).toFixed(2);
-  const cards = [
-    { label: lang === 'es' ? 'Ingresos cobrados (con fees)' : 'Gross revenue (with fees)', value: money(summary.grossCharged), note: `${money(summary.lpFees + summary.processingFees)} ${lang === 'es' ? 'en fees cobrados' : 'in fees charged'}`, icon: HiOutlineCurrencyDollar, tone: 'cyan' },
-    { label: lang === 'es' ? 'Ingresos por entradas' : 'Ticket revenue', value: money(summary.ticketRevenue), note: lang === 'es' ? 'Precio de entradas, sin fees' : 'Ticket prices, excluding fees', icon: HiOutlineCurrencyDollar, tone: 'sky' },
-    { label: lang === 'es' ? 'Comisión LPTicket' : 'LPTicket fees', value: money(lpticketFees), note: lang === 'es' ? 'Cargo sobre el precio base' : 'Markup over base price', icon: HiOutlineCurrencyDollar, tone: 'orange' },
+  const financialCards = [
+    { label: lang === 'es' ? 'Total cobrado' : 'Total charged', value: money(summary.grossCharged), note: lang === 'es' ? 'Precio de las entradas más cargos' : 'Ticket prices plus fees', icon: HiOutlineCurrencyDollar, tone: 'cyan' },
+    { label: lang === 'es' ? 'Ingresos por entradas' : 'Ticket revenue', value: money(summary.ticketRevenue), note: lang === 'es' ? 'Precio de las entradas, sin cargos' : 'Ticket prices, excluding fees', icon: HiOutlineCurrencyDollar, tone: 'sky' },
+    { label: lang === 'es' ? 'Cargos cobrados' : 'Fees charged', value: money(lpticketFees), note: lang === 'es' ? 'Servicio y procesamiento' : 'Service and processing fees', icon: HiOutlineCurrencyDollar, tone: 'orange' },
     { label: lang === 'es' ? 'Comisión Stripe' : 'Stripe fees', value: `-${money(estimatedStripeFees)}`, note: lang === 'es' ? 'Estimación estándar por pago' : 'Standard estimate per payment', icon: HiOutlineCurrencyDollar, tone: 'purple' },
-    { label: lang === 'es' ? 'Ganancia LPTicket' : 'LPTicket profit', value: money(lpticketProfit), note: lang === 'es' ? 'Comisión menos Stripe' : 'Fees minus Stripe', icon: HiOutlineCurrencyDollar, tone: 'green' },
-    { label: lang === 'es' ? 'Órdenes pagadas' : 'Paid orders', value: String(summary.paidOrders), note: `${summary.buyers} ${lang === 'es' ? 'compradores únicos' : 'unique buyers'}`, icon: HiOutlineClipboardList, tone: 'amber' },
-    { label: lang === 'es' ? 'Entradas pagadas' : 'Paid tickets', value: String(summary.expectedTickets), note: lang === 'es' ? 'Cantidad confirmada en órdenes' : 'Quantity confirmed in orders', icon: HiOutlineTicket, tone: 'blue' },
-    { label: lang === 'es' ? 'Entradas emitidas' : 'Issued tickets', value: String(summary.issuedTickets), note: `${summary.scannedTickets} ${lang === 'es' ? 'escaneadas ·' : 'scanned ·'} ${summary.pendingTickets} ${lang === 'es' ? 'pendientes' : 'pending'}`, icon: HiOutlineCheckCircle, tone: 'teal' },
-    { label: lang === 'es' ? 'Bloqueos de mapa' : 'Map locks', value: String(summary.lockedSeats), note: lang === 'es' ? 'No son ventas ni ingresos' : 'Not sales or revenue', icon: HiOutlineUsers, tone: 'rose' },
+    { label: lang === 'es' ? 'Ganancia estimada de LPTicket' : 'Estimated LPTicket profit', value: money(lpticketProfit), note: lang === 'es' ? 'Cargos cobrados menos comisión estimada de Stripe' : 'Fees charged minus estimated Stripe fees', icon: HiOutlineCurrencyDollar, tone: 'green' },
+    { label: lang === 'es' ? 'Órdenes pagadas' : 'Paid orders', value: String(ordersWithPayment.length), note: `${paidBuyers} ${lang === 'es' ? 'compradores únicos' : 'unique buyers'}`, icon: HiOutlineClipboardList, tone: 'amber' },
+  ];
+  const ticketCards = [
+    { label: lang === 'es' ? 'Entradas pagadas' : 'Paid tickets', value: String(paidTickets), note: lang === 'es' ? 'Compras con cobro en línea o en puerta' : 'Payments collected online or at the door', icon: HiOutlineTicket, tone: 'blue' },
+    { label: lang === 'es' ? 'Cortesías' : 'Complimentary tickets', value: String(courtesyTickets), note: lang === 'es' ? 'Invitaciones sin cobro' : 'Invitations issued free of charge', icon: HiOutlineTicket, tone: 'purple' },
+    { label: lang === 'es' ? 'Asientos bloqueados' : 'Blocked seats', value: String(summary.lockedSeats), note: lang === 'es' ? 'Fuera de la venta' : 'Unavailable for sale', icon: HiOutlineUsers, tone: 'rose' },
+    { label: lang === 'es' ? 'Entradas emitidas' : 'Issued tickets', value: String(summary.issuedTickets), note: `${summary.scannedTickets} ${lang === 'es' ? 'escaneadas ·' : 'scanned ·'} ${summary.pendingTickets} ${lang === 'es' ? 'por escanear' : 'to scan'}`, icon: HiOutlineCheckCircle, tone: 'teal' },
+  ];
+  if (otherUnpaidTickets > 0) {
+    ticketCards.splice(2, 0, { label: lang === 'es' ? 'Otras entradas sin cobro' : 'Other no-charge tickets', value: String(otherUnpaidTickets), note: lang === 'es' ? 'Registros gratuitos y otras órdenes sin pago' : 'Free registrations and other no-charge orders', icon: HiOutlineTicket, tone: 'sky' });
+  }
+  const cardGroups = [
+    { cards: financialCards, columns: 'xl:grid-cols-3' },
+    { cards: ticketCards, columns: otherUnpaidTickets > 0 ? 'xl:grid-cols-5' : 'xl:grid-cols-4' },
   ];
   const cardTones: Record<string, { surface: string; marker: string; label: string; value: string; note: string; icon: string }> = {
     cyan: { surface: 'border-cyan-400/30 bg-cyan-500/10', marker: 'financial-tone-cyan', label: 'text-cyan-300', value: 'text-cyan-300', note: 'text-cyan-100/65', icon: 'bg-cyan-500/20 text-cyan-300' },
@@ -282,8 +308,29 @@ export default function AdminEventFinancialDetailPage() {
       </section>
 
       <section className="overflow-hidden rounded-2xl border border-[rgba(10,55,90,0.10)] bg-white shadow-sm">
-        <div className="border-b border-gray-100 bg-gradient-to-r from-[#0A375A] to-[#123f65] px-5 py-4 text-white"><p className="text-xs font-black uppercase tracking-[0.18em] text-orange-300">{lang === 'es' ? 'Resumen exacto' : 'Exact summary'}</p><p className="mt-1 text-sm font-medium text-white/75">{lang === 'es' ? 'Los montos vienen de órdenes pagadas; las entradas emitidas se auditan aparte.' : 'Amounts come from paid orders; issued tickets are audited separately.'}</p></div>
-        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">{cards.map((card) => { const tone = cardTones[card.tone]; return <div key={card.label} className={`rounded-2xl border p-4 ${tone.surface} ${tone.marker}`}><div className="flex items-start justify-between gap-3"><div><p className={`financial-card-label text-xs font-bold uppercase tracking-wide ${tone.label}`}>{card.label}</p><p className={`financial-card-value mt-2 text-2xl font-black ${tone.value}`}>{card.value}</p><p className={`financial-card-note mt-1 text-xs font-semibold ${tone.note}`}>{card.note}</p></div><div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tone.icon}`}><card.icon className="h-5 w-5" /></div></div></div>; })}</div>
+        <div className="border-b border-gray-100 bg-gradient-to-r from-[#0A375A] to-[#123f65] px-5 py-4 text-white">
+          <h2 className="text-xs font-black uppercase tracking-[0.18em] text-orange-300">{lang === 'es' ? 'Resumen del evento' : 'Event summary'}</h2>
+          <p className="mt-1 text-sm font-medium text-white/75">{lang === 'es' ? 'Las entradas emitidas incluyen las compras y las entradas sin cobro.' : 'Issued tickets include purchases and no-charge tickets.'}</p>
+        </div>
+        <div className="space-y-3 p-4">
+          {cardGroups.map(({ cards, columns }) => (
+            <div key={columns} className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${columns}`}>
+              {cards.map((card) => {
+                const tone = cardTones[card.tone];
+                return (
+                  <div key={card.label} className={`flex items-start justify-between gap-3 rounded-2xl border p-4 ${tone.surface} ${tone.marker}`}>
+                    <div>
+                      <p className={`financial-card-label text-xs font-bold uppercase tracking-wide ${tone.label}`}>{card.label}</p>
+                      <p className={`financial-card-value mt-2 text-2xl font-black ${tone.value}`}>{card.value}</p>
+                      <p className={`financial-card-note mt-1 text-xs font-semibold ${tone.note}`}>{card.note}</p>
+                    </div>
+                    <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tone.icon}`}><card.icon className="h-5 w-5" /></div>
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
       </section>
 
       <section className="overflow-hidden rounded-2xl border border-[rgba(10,55,90,0.10)] bg-white shadow-sm">
@@ -317,7 +364,58 @@ export default function AdminEventFinancialDetailPage() {
 
       <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm"><div className="border-b border-gray-100 px-5 py-4"><h2 className="font-black text-[#0A375A]">{lang === 'es' ? 'Entradas por sección' : 'Tickets by section'}</h2><p className="mt-1 text-sm text-gray-500">{lang === 'es' ? 'Conteo físico de los códigos emitidos. Se muestran hasta 10 filas; usa el scroll para ver las demás.' : 'Physical count of issued ticket codes. Up to 10 rows are visible; scroll for the rest.'}</p></div><div className="max-h-[548px] overflow-auto"><table className="min-w-full text-left text-sm"><thead className="sticky top-0 z-10 bg-gray-50 text-xs font-black uppercase tracking-wide text-gray-500 shadow-[0_1px_0_0_rgba(229,231,235,1)]"><tr><th className="px-5 py-3">{lang === 'es' ? 'Sección' : 'Section'}</th><th className="px-5 py-3 text-right">{lang === 'es' ? 'Emitidas' : 'Issued'}</th><th className="px-5 py-3 text-right">{lang === 'es' ? 'Escaneadas' : 'Scanned'}</th><th className="px-5 py-3 text-right">{lang === 'es' ? 'Pendientes' : 'Pending'}</th></tr></thead><tbody>{detail.sections.length ? detail.sections.map((section) => <tr key={section.name} className="border-t border-gray-100"><td className="px-5 py-3 font-bold text-gray-800">{section.name}</td><td className="px-5 py-3 text-right font-semibold">{section.issued}</td><td className="px-5 py-3 text-right font-semibold text-emerald-700">{section.scanned}</td><td className="px-5 py-3 text-right font-semibold text-amber-700">{section.pending}</td></tr>) : <tr><td className="px-5 py-5 text-gray-500" colSpan={4}>{lang === 'es' ? 'Aún no hay entradas emitidas.' : 'No tickets have been issued yet.'}</td></tr>}</tbody></table></div></section>
 
-      <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm"><div className="border-b border-gray-100 px-5 py-4"><h2 className="font-black text-[#0A375A]">{lang === 'es' ? 'Órdenes pagadas y emisión' : 'Paid orders and issuance'}</h2><p className="mt-1 text-sm text-gray-500">{lang === 'es' ? 'Permite detectar diferencias por orden sin cambiar datos de venta. Se muestran hasta 10 órdenes; usa el scroll para ver las demás.' : 'Detects order-level differences without changing sales data. Up to 10 orders are visible; scroll for the rest.'}</p></div><div className="max-h-[708px] overflow-auto"><table className="min-w-[1080px] w-full text-left text-sm"><thead className="sticky top-0 z-10 bg-gray-50 text-xs font-black uppercase tracking-wide text-gray-500 shadow-[0_1px_0_0_rgba(229,231,235,1)]"><tr><th className="px-5 py-3">{lang === 'es' ? 'Comprador' : 'Buyer'}</th><th className="px-5 py-3">{lang === 'es' ? 'Fecha' : 'Date'}</th><th className="px-5 py-3 text-right">{lang === 'es' ? 'Pagadas' : 'Paid'}</th><th className="px-5 py-3 text-right">{lang === 'es' ? 'Emitidas' : 'Issued'}</th><th className="px-5 py-3 text-right">{lang === 'es' ? 'Entradas' : 'Tickets'}</th><th className="px-5 py-3 text-right">Fees</th><th className="px-5 py-3 text-right">{lang === 'es' ? 'Ajuste Klarna' : 'Klarna adjustment'}</th><th className="px-5 py-3 text-right">{lang === 'es' ? 'Total cobrado' : 'Total charged'}</th><th className="px-5 py-3">{lang === 'es' ? 'Canal' : 'Channel'}</th></tr></thead><tbody>{detail.orders.map((order) => { const buyer = order.buyer ? `${order.buyer.firstName || ''} ${order.buyer.lastName || ''}`.trim() || order.buyer.email : '—'; const prices = Object.entries(order.ticketPrices).map(([price, count]) => `${money(Number(price))} × ${count}`).join(', ') || '—'; return <tr key={order.id} className="border-t border-gray-100"><td className="px-5 py-3"><p className="font-bold text-gray-800">{buyer}</p><p className="text-xs text-gray-500">{order.buyer?.email || ''}</p></td><td className="px-5 py-3 text-gray-600">{new Intl.DateTimeFormat(lang === 'es' ? 'es-US' : 'en-US', { dateStyle: 'short', timeStyle: 'short', timeZone: detail.event.eventTimezone || undefined }).format(new Date(order.paidAt))}</td><td className="px-5 py-3 text-right font-semibold">{order.expectedTickets}</td><td className={`px-5 py-3 text-right font-black ${order.extraIssuedTickets ? 'text-amber-700' : 'text-gray-800'}`}>{order.issuedTickets}{order.extraIssuedTickets ? ` (+${order.extraIssuedTickets})` : ''}</td><td className="px-5 py-3 text-right text-gray-700">{prices}</td><td className="px-5 py-3 text-right text-gray-700">{money(order.lpFee + order.processingFee)}</td><td className="px-5 py-3 text-right"><p className="font-bold text-[#C65A09]">{order.organizerProcessingAdjustment > 0 ? `-${money(order.organizerProcessingAdjustment)}` : money(0)}</p>{order.stripeFeeReconciliationStatus === 'pending' && <p className="text-[11px] font-semibold text-amber-700">{lang === 'es' ? 'Esperando Stripe' : 'Waiting for Stripe'}</p>}</td><td className="px-5 py-3 text-right font-black text-[#0A375A]">{money(order.total)}</td><td className="px-5 py-3 text-gray-600"><p className="capitalize">{order.salesChannel || '—'}</p>{order.paymentMethodType && <p className="text-xs font-bold uppercase text-[#0A375A]">{order.paymentMethodType}</p>}</td></tr>; })}</tbody></table></div></section>
+      <section className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+        <div className="border-b border-gray-100 px-5 py-4">
+          <h2 className="font-black text-[#0A375A]">{lang === 'es' ? 'Órdenes confirmadas y emisión' : 'Confirmed orders and issuance'}</h2>
+          <p className="mt-1 text-sm text-gray-500">{lang === 'es' ? 'Consulta la cantidad confirmada, los códigos emitidos y el cobro de cada compra, cortesía o registro gratuito.' : 'Review confirmed quantities, issued codes and charges for each purchase, complimentary order or free registration.'}</p>
+        </div>
+        <div className="max-h-[708px] overflow-auto">
+          <table className="min-w-[1080px] w-full text-left text-sm">
+            <thead className="sticky top-0 z-10 bg-gray-50 text-xs font-black uppercase tracking-wide text-gray-500 shadow-[0_1px_0_0_rgba(229,231,235,0.1)]">
+              <tr>
+                <th className="px-5 py-3">{lang === 'es' ? 'Persona' : 'Customer'}</th>
+                <th className="px-5 py-3">{lang === 'es' ? 'Fecha' : 'Date'}</th>
+                <th className="px-5 py-3 text-right">{lang === 'es' ? 'Confirmadas' : 'Confirmed'}</th>
+                <th className="px-5 py-3 text-right">{lang === 'es' ? 'Emitidas' : 'Issued'}</th>
+                <th className="px-5 py-3">{lang === 'es' ? 'Precio por entrada' : 'Ticket price'}</th>
+                <th className="px-5 py-3 text-right">{lang === 'es' ? 'Cargos' : 'Fees'}</th>
+                <th className="px-5 py-3 text-right">{lang === 'es' ? 'Ajuste Klarna' : 'Klarna adjustment'}</th>
+                <th className="px-5 py-3 text-right">{lang === 'es' ? 'Total cobrado' : 'Total charged'}</th>
+                <th className="px-5 py-3">{lang === 'es' ? 'Canal' : 'Channel'}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {detail.orders.map((order) => {
+                const buyer = order.buyer ? `${order.buyer.firstName || ''} ${order.buyer.lastName || ''}`.trim() || order.buyer.email : '—';
+                const prices = Object.entries(order.ticketPrices).map(([price, count]) => `${money(Number(price))} × ${count}`).join(', ') || '—';
+                const channel = order.salesChannel ? channelLabels[order.salesChannel] ?? order.salesChannel : '—';
+                return (
+                  <tr key={order.id} className="border-t border-gray-100">
+                    <td className="px-5 py-3">
+                      <p className="font-bold text-gray-800">{buyer}</p>
+                      <p className="text-xs text-gray-500">{order.buyer?.email || ''}</p>
+                    </td>
+                    <td className="px-5 py-3 text-gray-600">{new Intl.DateTimeFormat(lang === 'es' ? 'es-US' : 'en-US', { dateStyle: 'short', timeStyle: 'short', timeZone: detail.event.eventTimezone || undefined }).format(new Date(order.paidAt))}</td>
+                    <td className="px-5 py-3 text-right font-semibold">{order.expectedTickets}</td>
+                    <td className={`px-5 py-3 text-right font-black ${order.extraIssuedTickets ? 'text-amber-700' : 'text-gray-800'}`}>{order.issuedTickets}{order.extraIssuedTickets ? ` (+${order.extraIssuedTickets})` : ''}</td>
+                    <td className="px-5 py-3 text-gray-700">{prices}</td>
+                    <td className="px-5 py-3 text-right text-gray-700">{money(order.lpFee + order.processingFee)}</td>
+                    <td className="px-5 py-3 text-right">
+                      <p className="font-bold text-[#C65A09]">{order.organizerProcessingAdjustment > 0 ? `-${money(order.organizerProcessingAdjustment)}` : money(0)}</p>
+                      {order.stripeFeeReconciliationStatus === 'pending' && <p className="text-[11px] font-semibold text-amber-700">{lang === 'es' ? 'Esperando Stripe' : 'Waiting for Stripe'}</p>}
+                    </td>
+                    <td className="px-5 py-3 text-right font-black text-[#0A375A]">{money(order.total)}</td>
+                    <td className="px-5 py-3 text-gray-600">
+                      <p>{channel}</p>
+                      {order.paymentMethodType && order.paymentMethodType !== 'free' && <p className="text-xs font-bold uppercase text-[#0A375A]">{order.paymentMethodType}</p>}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       {showPayoutModal && <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
         <div className="absolute inset-0 bg-slate-950/70 backdrop-blur-sm" onClick={() => !payoutSaving && !payoutVerifying && setShowPayoutModal(false)} />
